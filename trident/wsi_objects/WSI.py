@@ -2,6 +2,7 @@ from __future__ import annotations
 import numpy as np
 from PIL import Image
 import os 
+import sys
 import warnings
 import torch 
 from typing import List, Tuple, Optional, Literal
@@ -246,7 +247,7 @@ class WSI:
                 raise ValueError(f"Identified mpp is very low: mpp={mpp_x}. Most WSIs are at 20x, 40x magnfication.")
 
     @torch.inference_mode()
-    @torch.autocast(device_type="cuda", dtype=torch.float16)
+    # @torch.autocast(device_type="cuda", dtype=torch.float16)
     def segment_tissue(
         self,
         segmentation_model: torch.nn.Module,
@@ -313,8 +314,13 @@ class WSI:
         precision = segmentation_model.precision
         eval_transforms = segmentation_model.eval_transforms
         dataset = WSIPatcherDataset(patcher, eval_transforms)
-        dataloader = DataLoader(dataset, batch_size=batch_size, num_workers=get_num_workers(batch_size, max_workers=self.max_workers), pin_memory=True)
-        # dataloader = DataLoader(dataset, batch_size=batch_size, num_workers=0, pin_memory=True)
+        if sys.platform == "linux":
+            dataloader = DataLoader(dataset,
+                                batch_size=batch_size,
+                                num_workers=get_num_workers(batch_size, max_workers=self.max_workers),
+                                pin_memory=True)
+        else:
+            dataloader = DataLoader(dataset, batch_size=batch_size, pin_memory=True)
 
         mpp_reduction_factor = self.mpp / destination_mpp
         width, height = self.get_dimensions()
@@ -326,7 +332,7 @@ class WSI:
         for imgs, (xcoords, ycoords) in dataloader:
 
             imgs = imgs.to(device, dtype=precision)  # Move to device and match dtype
-            with torch.autocast(device_type=device.split(":")[0], dtype=precision, enabled=(precision != torch.float32)):
+            with torch.autocast(device_type=device.split(":")[0], dtype=precision, enabled=(precision != torch.float32)):# & (device != 'mps')
                 preds = segmentation_model(imgs).cpu().numpy()
 
             x_starts = np.clip(np.round(xcoords.numpy() * mpp_reduction_factor).astype(int), 0, width - 1) # clip for starts
@@ -643,13 +649,19 @@ class WSI:
             pil=True,
         )
         dataset = WSIPatcherDataset(patcher, patch_transforms)
-        dataloader = DataLoader(dataset, batch_size=batch_limit, num_workers=get_num_workers(batch_limit, max_workers=self.max_workers), pin_memory=True)
-        # dataloader = DataLoader(dataset, batch_size=batch_limit, num_workers=0, pin_memory=True)
+        if sys.platform == "linux":
+            dataloader = DataLoader(dataset,
+                                    batch_size=batch_limit,
+                                    num_workers=get_num_workers(batch_limit, max_workers=self.max_workers),
+                                    pin_memory=True)
+        else:
+            dataloader = DataLoader(dataset, batch_size=batch_limit, pin_memory=True)
 
         features = []
-        for imgs, _ in dataloader:
+
+        for imgs, _ in tqdm(dataloader, position=1, leave=False):
             imgs = imgs.to(device)
-            with torch.autocast(device_type='cuda', dtype=precision, enabled=(precision != torch.float32)):
+            with torch.autocast(device_type=device.split(':')[0], dtype=precision, enabled=(precision != torch.float32) & (device != 'mps')):
                 batch_features = patch_encoder(imgs)  
             features.append(batch_features.cpu().numpy())
 
@@ -753,7 +765,7 @@ class WSI:
         }
 
         # Generate slide-level features
-        with torch.autocast(device_type='cuda', enabled=(slide_encoder.precision != torch.float32)):
+        with torch.autocast(device_type=device.split(':')[0], enabled=(slide_encoder.precision != torch.float32) & (device != 'mps')):
             features = slide_encoder(batch, device)
         features = features.float().cpu().numpy().squeeze()
 

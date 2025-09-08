@@ -8,6 +8,7 @@ python run_single_slide.py --slide_path output/wsis/394140.svs --job_dir output/
 """
 import argparse
 import os
+import torch
 
 from trident import load_wsi
 from trident.segmentation_models import segmentation_model_factory
@@ -79,7 +80,7 @@ def process_slide(args):
         segmentation_model=segmentation_model,
         target_mag=segmentation_model.target_mag,
         job_dir=args.job_dir,
-        device=f"cuda:{args.gpu}",
+        device=args.device,
         holes_are_tissue=not args.remove_holes
     )
     # additionally remove artifacts for better segmentation.
@@ -114,13 +115,13 @@ def process_slide(args):
     print("Extracting features from patches...")
     encoder = encoder_factory(args.patch_encoder)
     encoder.eval()
-    encoder.to(f"cuda:{args.gpu}")
+    encoder.to(args.device)
     features_path = features_dir = os.path.join(save_coords, "features_{}".format(args.patch_encoder))
     slide.extract_patch_features(
         patch_encoder=encoder,
         coords_path=os.path.join(save_coords, 'patches', f'{slide.name}_patches.h5'),
         save_features=features_dir,
-        device=f"cuda:{args.gpu}",
+        device=args.device,
         batch_limit=args.batch_size
     )
     print(f"Feature extraction completed. Results saved to {features_path}")
@@ -128,6 +129,7 @@ def process_slide(args):
 
 def main():
     args = parse_arguments()
+    args.device = f'cuda:{args.gpu}' if torch.cuda.is_available() else 'mps' if     elif torch.backends.mps.is_available() else 'cpu'
     process_slide(args)
 
 
